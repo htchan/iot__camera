@@ -26,6 +26,9 @@ private:
     void stopCamera();
     void startCamera();
     void publishImage();
+    std::string getExifDateTime();
+    std::string buildExifApp1Segment(const std::string &imageName, const std::string &dateTimeOriginal, const std::string &dateTimeDigitized);
+    uint8_t *buildJpegWithExif(const uint8_t *jpeg, unsigned int jpegLen, const std::string &exifApp1, unsigned int exifApp1Len, unsigned int &jpegWithExifLen);
     void applyFlipSettings();
     void handleEnableCommand(std::string);
     void handleFpsCommand(std::string);
