@@ -23,6 +23,7 @@ private:
     unsigned long lastImagePublishAt = 0;
     bool horizontalFlip = false;
     bool verticalFlip = false;
+    unsigned long lastNtpRefreshAt = 0;
     void stopCamera();
     void startCamera();
     void publishImage();

@@ -49,11 +49,20 @@ void CameraTask::setup()
     }
 
     // setup ntp time source for dynamic exif datetime metadata
-    configTime(0, 0, "pool.ntp.org");
+    configTime(0, 0, NTP_SERVER);
+    // configure the timezone for localtime() so the EXIF datetime string is rendered in EXIF_TIMEZONE
+    setenv("TZ", EXIF_TIMEZONE, 1);
+    tzset();
 }
 
 void CameraTask::loop(unsigned long *ms)
 {
+    // periodically refresh the NTP time source so the EXIF datetime stays in sync
+    if (millis() - lastNtpRefreshAt >= NTP_REFRESH_INTERVAL_MS)
+    {
+        configTime(0, 0, NTP_SERVER);
+        lastNtpRefreshAt = millis();
+    }
     if (isSameInterval(*ms, lastImagePublishAt, periodMs) || !enabled)
     {
         return;
@@ -119,17 +128,17 @@ std::string CameraTask::getExifDateTime()
     time_t now = time(nullptr);
     if (now == (time_t)-1)
     {
-        now = 0;
+        return std::string(); // no time source available: leave the datetime empty
     }
 
     struct tm *tmInfo = localtime(&now);
     if (tmInfo == NULL)
     {
-        return std::string("1970:01:01 00:00:00");
+        return std::string(); // no time source available: leave the datetime empty
     }
 
     char exifTime[20];
-    snprintf(exifTime, sizeof(exifTime), "%04d:%02d:%02d %02d:%02d:%02d", tmInfo->tm_year + 1900, tmInfo->tm_mon + 1, tmInfo->tm_mday, tmInfo->tm_hour, tmInfo->tm_min, tmInfo->tm_sec);
+    snprintf(exifTime, sizeof(exifTime), "%04d-%02d-%02dT%02d:%02d:%02d", tmInfo->tm_year + 1900, tmInfo->tm_mon + 1, tmInfo->tm_mday, tmInfo->tm_hour, tmInfo->tm_min, tmInfo->tm_sec);
 
     return std::string(exifTime);
 }
@@ -146,56 +155,82 @@ std::string CameraTask::buildExifApp1Segment(const std::string &imageName, const
     put16(42);
     put32(8);
 
-    // IFD0: entries = ImageDescription + ExifIFDPointer
-    unsigned int ifd0Offset = 8;
-    unsigned int ifd0EntryCount = 2;
-    unsigned int ifd0Size = 2 + (ifd0EntryCount * 12) + 4;
-    unsigned int exifIfdOffset = ifd0Offset + ifd0Size;
+    // datetime values are only included when available
+    bool hasDateTimeOriginal = !dateTimeOriginal.empty();
+    bool hasDateTimeDigitized = !dateTimeDigitized.empty();
+    bool hasDateTime = hasDateTimeOriginal || hasDateTimeDigitized;
 
-    // Exif IFD
-    unsigned int exifIfdEntryCount = 2; // DateTimeOriginal + DateTimeDigitized
-    unsigned int exifIfdSize = 2 + (exifIfdEntryCount * 12) + 4;
-    unsigned int dataOffset = exifIfdOffset + exifIfdSize;
+    // IFD0: entries = ImageDescription (+ ExifIFDPointer when the Exif IFD exists)
+    unsigned int ifd0Offset = 8;
+    unsigned int ifd0EntryCount = 1;
+    if (hasDateTime) { ifd0EntryCount++; }
+    unsigned int ifd0Size = 2 + (ifd0EntryCount * 12) + 4;
+    unsigned int exifIfdOffset = ifd0Offset + ifd0Size; // only valid when hasDateTime
+
+    // Exif IFD: one entry per available datetime (DateTimeOriginal + DateTimeDigitized)
+    unsigned int exifIfdEntryCount = 0;
+    if (hasDateTimeOriginal) { exifIfdEntryCount++; }
+    if (hasDateTimeDigitized) { exifIfdEntryCount++; }
+    unsigned int exifIfdSize = hasDateTime ? (2 + (exifIfdEntryCount * 12) + 4) : 0;
+    unsigned int dataOffset = hasDateTime ? (exifIfdOffset + exifIfdSize) : (ifd0Offset + ifd0Size);
 
     unsigned int imageNameLen = (unsigned int)imageName.size() + 1; // string + null terminator
-    unsigned int dateTimeLen = 20; // "YYYY:MM:DD HH:MM:SS" + null terminator
+    unsigned int dateTimeLen = 20; // "YYYY-MM-ddTHH:MM:SS" (19 chars) + null terminator
     unsigned int imageDescOffset = dataOffset;
     unsigned int dateTimeOriginalOffset = dataOffset + imageNameLen;
-    unsigned int dateTimeDigitizedOffset = dateTimeOriginalOffset + dateTimeLen;
+    unsigned int dateTimeDigitizedOffset = dateTimeOriginalOffset + (hasDateTimeOriginal ? dateTimeLen : 0);
 
     // IFD0
     put16(ifd0EntryCount);
     // ImageDescription (0x010E), ASCII (2), count, value = offset
-    put32(0x010E); put16(2); put32(imageNameLen); put32(imageDescOffset);
-    // ExifIFDPointer (0x8769), LONG (4), count 1, value = exif IFD offset
-    put32(0x8769); put16(4); put32(1); put32(exifIfdOffset);
+    put16(0x010E); put16(2); put32(imageNameLen); put32(imageDescOffset);
+    if (hasDateTime)
+    {
+        // ExifIFDPointer (0x8769), LONG (4), count 1, value = exif IFD offset
+        put16(0x8769); put16(4); put32(1); put32(exifIfdOffset);
+    }
     // next IFD offset = 0
     put32(0);
 
-    // Exif IFD
-    put16(exifIfdEntryCount);
-    // DateTimeOriginal (0x9003), ASCII (2), count, value = offset
-    put32(0x9003); put16(2); put32(dateTimeLen); put32(dateTimeOriginalOffset);
-    // DateTimeDigitized (0x9004), ASCII (2), count, value = offset
-    put32(0x9004); put16(2); put32(dateTimeLen); put32(dateTimeDigitizedOffset);
-    // next IFD offset = 0
-    put32(0);
+    if (hasDateTime)
+    {
+        // Exif IFD
+        put16(exifIfdEntryCount);
+        if (hasDateTimeOriginal)
+        {
+            // DateTimeOriginal (0x9003), ASCII (2), count, value = offset
+            put16(0x9003); put16(2); put32(dateTimeLen); put32(dateTimeOriginalOffset);
+        }
+        if (hasDateTimeDigitized)
+        {
+            // DateTimeDigitized (0x9004), ASCII (2), count, value = offset
+            put16(0x9004); put16(2); put32(dateTimeLen); put32(dateTimeDigitizedOffset);
+        }
+        // next IFD offset = 0
+        put32(0);
+    }
 
-    // Data area: image name, DateTimeOriginal, DateTimeDigitized
+    // Data area: image name, then each available datetime
     for (unsigned int i = 0; i < (unsigned int)imageName.size(); i++) { seg.push_back(imageName[i]); }
     seg.push_back('\0');
 
-    std::string dateTimeOriginalValue(dateTimeOriginal);
-    if (dateTimeOriginalValue.size() > 19) { dateTimeOriginalValue = dateTimeOriginalValue.substr(0, 19); }
-    dateTimeOriginalValue.push_back('\0');
-    while ((unsigned int)dateTimeOriginalValue.size() < 20) { dateTimeOriginalValue.push_back('\0'); }
-    for (unsigned int i = 0; i < (unsigned int)dateTimeOriginalValue.size(); i++) { seg.push_back(dateTimeOriginalValue[i]); }
+    if (hasDateTimeOriginal)
+    {
+        std::string dateTimeOriginalValue(dateTimeOriginal);
+        if (dateTimeOriginalValue.size() > 19) { dateTimeOriginalValue = dateTimeOriginalValue.substr(0, 19); }
+        dateTimeOriginalValue.push_back('\0');
+        while ((unsigned int)dateTimeOriginalValue.size() < 20) { dateTimeOriginalValue.push_back('\0'); }
+        for (unsigned int i = 0; i < (unsigned int)dateTimeOriginalValue.size(); i++) { seg.push_back(dateTimeOriginalValue[i]); }
+    }
 
-    std::string dateTimeDigitizedValue(dateTimeDigitized);
-    if (dateTimeDigitizedValue.size() > 19) { dateTimeDigitizedValue = dateTimeDigitizedValue.substr(0, 19); }
-    dateTimeDigitizedValue.push_back('\0');
-    while ((unsigned int)dateTimeDigitizedValue.size() < 20) { dateTimeDigitizedValue.push_back('\0'); }
-    for (unsigned int i = 0; i < (unsigned int)dateTimeDigitizedValue.size(); i++) { seg.push_back(dateTimeDigitizedValue[i]); }
+    if (hasDateTimeDigitized)
+    {
+        std::string dateTimeDigitizedValue(dateTimeDigitized);
+        if (dateTimeDigitizedValue.size() > 19) { dateTimeDigitizedValue = dateTimeDigitizedValue.substr(0, 19); }
+        dateTimeDigitizedValue.push_back('\0');
+        while ((unsigned int)dateTimeDigitizedValue.size() < 20) { dateTimeDigitizedValue.push_back('\0'); }
+        for (unsigned int i = 0; i < (unsigned int)dateTimeDigitizedValue.size(); i++) { seg.push_back(dateTimeDigitizedValue[i]); }
+    }
 
     // APP1 segment: marker + length + "Exif\0\0" + TIFF structure
     unsigned int payloadSize = 6 + (unsigned int)seg.size();
@@ -242,7 +277,12 @@ void CameraTask::publishImage()
     camera_fb_t *fb = esp_camera_fb_get();
     if (fb)
     {
-        // Build EXIF APP1 metadata: dynamic capture datetime + static image name
+        // Build EXIF APP1 metadata: dynamic capture datetime + static image name.
+        // DateTimeOriginal (0x9003) = when the image data was captured (original),
+        // DateTimeDigitized (0x9004) = when the image was digitized (processed);
+        // for a live camera snapshot both refer to the same capture/publish instant.
+        // When no datetime is available (getExifDateTime() returned an empty string),
+        // the datetime tags are skipped and only the image name is written.
         std::string imageName = CAMERA_IMAGE_NAME;
         std::string dateTimeOriginal = getExifDateTime();
         std::string dateTimeDigitized = dateTimeOriginal;

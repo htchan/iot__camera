@@ -28,4 +28,11 @@ const std::string DISCOVERY_TOPIC = "/config";
 // Static name metadata for the camera image (not dynamic, defined in const)
 const std::string CAMERA_IMAGE_NAME = DEVICE_NAME;
 
+// NTP server and refresh interval for the dynamic EXIF datetime metadata
+const char *NTP_SERVER = "pool.ntp.org";
+const unsigned long NTP_REFRESH_INTERVAL_MS = 24UL * 60UL * 60UL * 1000UL; // 24 hours
+
+// Timezone used to render the EXIF datetime string (applied via TZ before localtime())
+const char *EXIF_TIMEZONE = "Asia/Hong_Kong";
+
 #endif
