@@ -138,7 +138,7 @@ std::string CameraTask::getExifDateTime()
     }
 
     char exifTime[20];
-    snprintf(exifTime, sizeof(exifTime), "%04d-%02d-%02dT%02d:%02d:%02d", tmInfo->tm_year + 1900, tmInfo->tm_mon + 1, tmInfo->tm_mday, tmInfo->tm_hour, tmInfo->tm_min, tmInfo->tm_sec);
+    snprintf(exifTime, sizeof(exifTime), "%04d:%02d:%02d %02d:%02d:%02d", tmInfo->tm_year + 1900, tmInfo->tm_mon + 1, tmInfo->tm_mday, tmInfo->tm_hour, tmInfo->tm_min, tmInfo->tm_sec);
 
     return std::string(exifTime);
 }
@@ -146,8 +146,10 @@ std::string CameraTask::getExifDateTime()
 std::string CameraTask::buildExifApp1Segment(const std::string &imageName, const std::string &dateTimeOriginal, const std::string &dateTimeDigitized)
 {
     std::string seg;
-    auto put16 = [&seg](unsigned int v) { seg.push_back(((v >> 8) & 0xFF)); seg.push_back((v & 0xFF)); };
-    auto put32 = [&seg](unsigned int v) { for (int i = 3; i >= 0; i--) { seg.push_back(((v >> (8 * i)) & 0xFF)); } };
+    auto put16 = [&seg](unsigned int v)
+    { seg.push_back(((v >> 8) & 0xFF)); seg.push_back((v & 0xFF)); };
+    auto put32 = [&seg](unsigned int v)
+    { for (int i = 3; i >= 0; i--) { seg.push_back(((v >> (8 * i)) & 0xFF)); } };
 
     // TIFF header (big endian): "MM", magic 42, offset of IFD0 = 8
     seg.push_back(0x4D);
@@ -163,19 +165,28 @@ std::string CameraTask::buildExifApp1Segment(const std::string &imageName, const
     // IFD0: entries = ImageDescription (+ ExifIFDPointer when the Exif IFD exists)
     unsigned int ifd0Offset = 8;
     unsigned int ifd0EntryCount = 1;
-    if (hasDateTime) { ifd0EntryCount++; }
+    if (hasDateTime)
+    {
+        ifd0EntryCount++;
+    }
     unsigned int ifd0Size = 2 + (ifd0EntryCount * 12) + 4;
     unsigned int exifIfdOffset = ifd0Offset + ifd0Size; // only valid when hasDateTime
 
     // Exif IFD: one entry per available datetime (DateTimeOriginal + DateTimeDigitized)
     unsigned int exifIfdEntryCount = 0;
-    if (hasDateTimeOriginal) { exifIfdEntryCount++; }
-    if (hasDateTimeDigitized) { exifIfdEntryCount++; }
+    if (hasDateTimeOriginal)
+    {
+        exifIfdEntryCount++;
+    }
+    if (hasDateTimeDigitized)
+    {
+        exifIfdEntryCount++;
+    }
     unsigned int exifIfdSize = hasDateTime ? (2 + (exifIfdEntryCount * 12) + 4) : 0;
     unsigned int dataOffset = hasDateTime ? (exifIfdOffset + exifIfdSize) : (ifd0Offset + ifd0Size);
 
     unsigned int imageNameLen = (unsigned int)imageName.size() + 1; // string + null terminator
-    unsigned int dateTimeLen = 20; // "YYYY-MM-ddTHH:MM:SS" (19 chars) + null terminator
+    unsigned int dateTimeLen = 20;                                  // "YYYY-MM-ddTHH:MM:SS" (19 chars) + null terminator
     unsigned int imageDescOffset = dataOffset;
     unsigned int dateTimeOriginalOffset = dataOffset + imageNameLen;
     unsigned int dateTimeDigitizedOffset = dateTimeOriginalOffset + (hasDateTimeOriginal ? dateTimeLen : 0);
@@ -183,11 +194,17 @@ std::string CameraTask::buildExifApp1Segment(const std::string &imageName, const
     // IFD0
     put16(ifd0EntryCount);
     // ImageDescription (0x010E), ASCII (2), count, value = offset
-    put16(0x010E); put16(2); put32(imageNameLen); put32(imageDescOffset);
+    put16(0x010E);
+    put16(2);
+    put32(imageNameLen);
+    put32(imageDescOffset);
     if (hasDateTime)
     {
         // ExifIFDPointer (0x8769), LONG (4), count 1, value = exif IFD offset
-        put16(0x8769); put16(4); put32(1); put32(exifIfdOffset);
+        put16(0x8769);
+        put16(4);
+        put32(1);
+        put32(exifIfdOffset);
     }
     // next IFD offset = 0
     put32(0);
@@ -199,45 +216,74 @@ std::string CameraTask::buildExifApp1Segment(const std::string &imageName, const
         if (hasDateTimeOriginal)
         {
             // DateTimeOriginal (0x9003), ASCII (2), count, value = offset
-            put16(0x9003); put16(2); put32(dateTimeLen); put32(dateTimeOriginalOffset);
+            put16(0x9003);
+            put16(2);
+            put32(dateTimeLen);
+            put32(dateTimeOriginalOffset);
         }
         if (hasDateTimeDigitized)
         {
             // DateTimeDigitized (0x9004), ASCII (2), count, value = offset
-            put16(0x9004); put16(2); put32(dateTimeLen); put32(dateTimeDigitizedOffset);
+            put16(0x9004);
+            put16(2);
+            put32(dateTimeLen);
+            put32(dateTimeDigitizedOffset);
         }
         // next IFD offset = 0
         put32(0);
     }
 
     // Data area: image name, then each available datetime
-    for (unsigned int i = 0; i < (unsigned int)imageName.size(); i++) { seg.push_back(imageName[i]); }
+    for (unsigned int i = 0; i < (unsigned int)imageName.size(); i++)
+    {
+        seg.push_back(imageName[i]);
+    }
     seg.push_back('\0');
 
     if (hasDateTimeOriginal)
     {
         std::string dateTimeOriginalValue(dateTimeOriginal);
-        if (dateTimeOriginalValue.size() > 19) { dateTimeOriginalValue = dateTimeOriginalValue.substr(0, 19); }
+        if (dateTimeOriginalValue.size() > 19)
+        {
+            dateTimeOriginalValue = dateTimeOriginalValue.substr(0, 19);
+        }
         dateTimeOriginalValue.push_back('\0');
-        while ((unsigned int)dateTimeOriginalValue.size() < 20) { dateTimeOriginalValue.push_back('\0'); }
-        for (unsigned int i = 0; i < (unsigned int)dateTimeOriginalValue.size(); i++) { seg.push_back(dateTimeOriginalValue[i]); }
+        while ((unsigned int)dateTimeOriginalValue.size() < 20)
+        {
+            dateTimeOriginalValue.push_back('\0');
+        }
+        for (unsigned int i = 0; i < (unsigned int)dateTimeOriginalValue.size(); i++)
+        {
+            seg.push_back(dateTimeOriginalValue[i]);
+        }
     }
 
     if (hasDateTimeDigitized)
     {
         std::string dateTimeDigitizedValue(dateTimeDigitized);
-        if (dateTimeDigitizedValue.size() > 19) { dateTimeDigitizedValue = dateTimeDigitizedValue.substr(0, 19); }
+        if (dateTimeDigitizedValue.size() > 19)
+        {
+            dateTimeDigitizedValue = dateTimeDigitizedValue.substr(0, 19);
+        }
         dateTimeDigitizedValue.push_back('\0');
-        while ((unsigned int)dateTimeDigitizedValue.size() < 20) { dateTimeDigitizedValue.push_back('\0'); }
-        for (unsigned int i = 0; i < (unsigned int)dateTimeDigitizedValue.size(); i++) { seg.push_back(dateTimeDigitizedValue[i]); }
+        while ((unsigned int)dateTimeDigitizedValue.size() < 20)
+        {
+            dateTimeDigitizedValue.push_back('\0');
+        }
+        for (unsigned int i = 0; i < (unsigned int)dateTimeDigitizedValue.size(); i++)
+        {
+            seg.push_back(dateTimeDigitizedValue[i]);
+        }
     }
 
     // APP1 segment: marker + length + "Exif\0\0" + TIFF structure
     unsigned int payloadSize = 6 + (unsigned int)seg.size();
     unsigned int segmentLength = 2 + payloadSize;
     std::string app1;
-    app1.push_back(0xFF); app1.push_back(0xE1);
-    app1.push_back(((segmentLength >> 8) & 0xFF)); app1.push_back((segmentLength & 0xFF));
+    app1.push_back(0xFF);
+    app1.push_back(0xE1);
+    app1.push_back(((segmentLength >> 8) & 0xFF));
+    app1.push_back((segmentLength & 0xFF));
     app1 += "Exif";
     app1.push_back('\0');
     app1.push_back('\0');
