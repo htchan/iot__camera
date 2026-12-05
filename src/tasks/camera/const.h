@@ -136,4 +136,12 @@ const std::string CAMERA_FPS_DISCOVERY_PAYLOAD =
     "retain":true,
     "command_retain":true
 })";
+
+// NTP server and refresh interval for the dynamic EXIF datetime metadata
+#define NTP_SERVER "pool.ntp.org"
+#define NTP_REFRESH_INTERVAL_MS 86400000UL // 24 hours
+
+// Timezone used to render the EXIF datetime string (applied via TZ before localtime())
+#define EXIF_TIMEZONE "Asia/Hong_Kong"
+
 #endif

@@ -25,4 +25,7 @@ const std::string DISCOVERY_TOPIC = "/config";
 
 #define LOOP_INTERVAL_MS 100
 
+// Static name metadata for the camera image (not dynamic, defined in const)
+const std::string CAMERA_IMAGE_NAME = "Camera Area";
+
 #endif
